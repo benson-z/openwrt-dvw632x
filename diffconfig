@@ -1,0 +1,16 @@
+CONFIG_TARGET_qualcommax=y
+CONFIG_TARGET_qualcommax_ipq50xx=y
+CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_davolink_dvw-632x=y
+# Web UI over HTTPS
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-ssl=y
+# Full wpad for 802.11k/v, which usteer needs to steer clients between bands
+# CONFIG_PACKAGE_wpad-basic-mbedtls is not set
+CONFIG_PACKAGE_wpad-mbedtls=y
+CONFIG_PACKAGE_usteer=y
+CONFIG_PACKAGE_luci-app-usteer=y
+# Debugging tools
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_iperf3=y
+CONFIG_PACKAGE_tcpdump-mini=y
+CONFIG_PACKAGE_ethtool=y

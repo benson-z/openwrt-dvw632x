@@ -1,0 +1,137 @@
+name: Build firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      openwrt_ref:
+        description: OpenWrt branch, tag or commit to build on
+        default: main
+  push:
+    branches: [main]
+    paths:
+      - diffconfig
+      - scripts/**
+      - .github/workflows/build.yml
+  schedule:
+    # Weekly rebuild on the latest main, Mondays 06:00 UTC
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+env:
+  OPENWRT_REF: ${{ inputs.openwrt_ref || 'main' }}
+  PR_NUMBER: "26310"
+  KEEP_RELEASES: "8"
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget
+
+      - name: Prepare OpenWrt tree
+        run: scripts/prepare.sh
+
+      # The version (e.g. r39231+1-3140ee55cf) comes from the upstream commit,
+      # so a scheduled run on an unchanged main finds its release and stops.
+      # Pushes and manual runs rebuild and replace it, since config may differ.
+      - name: Check for existing release
+        id: check
+        working-directory: openwrt
+        run: |
+          version=$(./scripts/getver.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "$version" >/dev/null 2>&1; then
+            if [ "${{ github.event_name }}" = schedule ]; then
+              echo "Release $version already exists; nothing new to build."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "replace=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Free disk space
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+          df -h /
+
+      - name: Restore source downloads
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: dl-${{ github.run_id }}
+          restore-keys: dl-
+
+      - name: Download sources
+        if: steps.check.outputs.skip != 'true'
+        working-directory: openwrt
+        run: make download -j8
+
+      - name: Build
+        if: steps.check.outputs.skip != 'true'
+        working-directory: openwrt
+        run: make -j"$(nproc)" || make -j1 V=s
+
+      - name: Collect release files
+        if: steps.check.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          out=bin/targets/qualcommax/ipq50xx
+          mkdir release
+          cp openwrt/$out/*dvw-632x* openwrt/$out/*.buildinfo \
+            openwrt/$out/*.manifest release/
+          # Packages built here, including kernel modules matching this image
+          tar -C openwrt/bin -czf "release/packages-$VERSION.tar.gz" \
+            targets/qualcommax/ipq50xx/packages packages
+          (cd release && sha256sum -- * > sha256sums)
+
+          upstream=$(git -C openwrt rev-parse refs/build/upstream)
+          pr_head=$(git -C openwrt rev-parse "origin/pr-$PR_NUMBER")
+          kernel=$(sed -n 's/^kernel - //p' release/*.manifest | head -1)
+          cat > notes.md <<EOF
+          - OpenWrt: [\`${upstream:0:10}\`](https://github.com/openwrt/openwrt/commit/$upstream)
+          - Device support: openwrt/openwrt#$PR_NUMBER at [\`${pr_head:0:10}\`](https://github.com/openwrt/openwrt/commit/$pr_head)
+          - Kernel: $kernel
+          EOF
+          ls -lh release
+
+      - name: Publish release
+        if: steps.check.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          if [ "${{ steps.check.outputs.replace }}" = true ]; then
+            gh release delete "$VERSION" --cleanup-tag --yes
+          fi
+          gh release create "$VERSION" release/* \
+            --title "$VERSION" --notes-file notes.md \
+            --target "$GITHUB_SHA" --prerelease
+
+      - name: Prune old releases
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          gh release list --limit 200 --json tagName,createdAt \
+            --jq "sort_by(.createdAt) | reverse | .[$KEEP_RELEASES:][] | .tagName" |
+          while read -r tag; do
+            gh release delete "$tag" --cleanup-tag --yes
+          done
