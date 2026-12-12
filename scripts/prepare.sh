@@ -53,8 +53,16 @@ define Build/Prepare
 endef
 EOF
 
+# Undo the usteer workaround below so the feed updates cleanly.
+[ -d feeds/packages ] && git -C feeds/packages checkout -q -- net/usteer/Makefile
 ./scripts/feeds update -a
 ./scripts/feeds install -a
+
+# libpcap 1.11 marks pcap_compile/setfilter/loop warn_unused_result, and
+# usteer's ap-monitor ignores them under -Werror. Keep those warnings non-fatal
+# until usteer checks the results.
+sed -i '/^include $(INCLUDE_DIR)\/cmake.mk$/a TARGET_CFLAGS += -Wno-error=unused-result' \
+	feeds/packages/net/usteer/Makefile
 
 cp "$root/diffconfig" .config
 make defconfig
