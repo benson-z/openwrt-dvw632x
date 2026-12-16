@@ -1,0 +1,67 @@
+From 0ac596e5ef7416343de8b14d4e9200266d9195fa Mon Sep 17 00:00:00 2001
+From: Benson Zhou <benson@bensonzhou.com>
+Date: Wed, 16 Dec 2026 13:00:00 -0600
+Subject: [PATCH 5/6] qualcommax: ipq50xx: DVW-632X: review cleanup
+
+Record the tested NSS result in the board defaults entry, add the blank
+line the image recipe list uses between devices, and note in the DTS that
+all three radios start without boot-args.
+---
+ package/nss/nss-tools/files/nss-dwmac.defaults   | 11 +++++++----
+ target/linux/qualcommax/dts/ipq5018-dvw-632x.dts |  5 +++--
+ target/linux/qualcommax/image/ipq50xx.mk         |  1 +
+ 3 files changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/package/nss/nss-tools/files/nss-dwmac.defaults b/package/nss/nss-tools/files/nss-dwmac.defaults
+index 5cec76b..b776fa9 100644
+--- a/package/nss/nss-tools/files/nss-dwmac.defaults
++++ b/package/nss/nss-tools/files/nss-dwmac.defaults
+@@ -136,10 +136,13 @@ nss_dwmac_board_defaults() {
+ 		vtu=''
+ 		;;
+ 	davolink,dvw-632x)
+-		# UNTESTED. No switch, the MX6200's layout: GMAC0 is the IPQ5018
+-		# GE PHY (netdev 'lan'), GMAC1 a QCA8081 at 2500base-x (netdev
+-		# 'wan', the WAX630E's lan1 PHY). Both to the firmware; br-lan
+-		# sits on 'lan'.
++		# No switch, the MX6200's layout: GMAC0 is the IPQ5018 GE PHY
++		# (netdev 'lan'), GMAC1 a QCA8081 at 2500base-x (netdev 'wan',
++		# the WAX630E's lan1 PHY). Both to the firmware; br-lan sits on
++		# 'lan'. Both GMACs ran armed on 2026-12-16 (bridged AP, Wi-Fi
++		# offload): 932/931 Mbit/s on 'lan', >1.1 Gbit/s Wi-Fi via 'wan',
++		# 99.9% offloaded. That AP had br-lan on 'wan' (trunk='wan',
++		# trunk_if='1', extra_ports='0:lan', set in uci).
+ 		fw_mask='0x3'
+ 		trunk='lan'
+ 		trunk_if='0'
+diff --git a/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts b/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
+index 71dbb41..de4719d 100644
+--- a/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
++++ b/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
+@@ -324,8 +324,9 @@
+  * (q6v5_wcss) rather than main's per-PD q6_wcss_pd* nodes, and its NSS
+  * Wi-Fi path wants memory mode 2 on the QCN6122s: the Linksys MX6200 (also
+  * IPQ5018 + 5 GHz and 6 GHz QCN6122) is the model. No boot-args, as on the
+- * MX6200 and on main for this board; if the QCN6122s don't start, the
+- * stock firmware passed <0x1 0x4 0x3 0xf 0x0 0x0 0x2 0x4 0x2 0x12 0x0 0x0>.
++ * MX6200 and on main for this board: all three radios start without
++ * them. (The stock firmware passed <0x1 0x4 0x3 0xf 0x0 0x0 0x2 0x4 0x2
++ * 0x12 0x0 0x0>.)
+  */
+ &wifi {
+ 	status = "okay";
+diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
+index 3834d41..471e594 100644
+--- a/target/linux/qualcommax/image/ipq50xx.mk
++++ b/target/linux/qualcommax/image/ipq50xx.mk
+@@ -217,6 +217,7 @@ define Device/cudy_p5-ubootmod
+ 	IMAGE_SIZE := 123136k
+ endef
+ TARGET_DEVICES += cudy_p5-ubootmod
++
+ define Device/davolink_dvw-632x
+ 	$(call Device/FitImage)
+ 	$(call Device/UbiFit)
+-- 
+2.56.1
+

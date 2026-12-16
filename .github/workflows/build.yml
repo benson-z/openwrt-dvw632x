@@ -4,24 +4,26 @@ on:
   workflow_dispatch:
     inputs:
       openwrt_ref:
-        description: OpenWrt branch, tag or commit to build on
+        description: OpenWrt branch, tag or commit to build on (upstream build)
         default: main
+      canary:
+        description: Run the NSS canary (kuncy7's latest, unpinned, not published) instead of the release builds
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
-      - diffconfig
+      - diffconfig*
+      - patches/**
       - scripts/**
       - .github/workflows/build.yml
   schedule:
-    # Weekly rebuild on the latest main, Mondays 06:00 UTC
+    # Mondays 06:00 UTC: the upstream build on the latest main, and the NSS
+    # canary. The pinned NSS build only runs on pushes and manual runs.
     - cron: "0 6 * * 1"
 
 permissions:
   contents: write
-
-concurrency:
-  group: build
-  cancel-in-progress: true
 
 env:
   OPENWRT_REF: ${{ inputs.openwrt_ref || 'main' }}
@@ -32,8 +34,21 @@ env:
 
 jobs:
   build:
+    if: ${{ !inputs.canary }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # upstream: OpenWrt main + the device PR. nss: kuncy7's NSS tree,
+        # pinned, so a scheduled run would only rebuild the same version.
+        variant: ${{ github.event_name == 'schedule' && fromJSON('["upstream"]') || fromJSON('["upstream", "nss"]') }}
+    concurrency:
+      group: build-${{ matrix.variant }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    env:
+      TREE: openwrt
+      VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v7
 
@@ -45,19 +60,35 @@ jobs:
             python3-setuptools rsync swig unzip zlib1g-dev file wget
 
       - name: Prepare OpenWrt tree
-        run: scripts/prepare.sh
+        run: scripts/prepare.sh ${{ matrix.variant }}
 
-      # The version (e.g. r39231+1-3140ee55cf) comes from the upstream commit,
-      # so a scheduled run on an unchanged main finds its release and stops.
-      # Pushes and manual runs rebuild and replace it, since config may differ.
+      # Tags come from the sources only, so an unchanged build finds its
+      # release: upstream-r39231+1-3140ee55cf (OpenWrt's version for the PR on
+      # main), nss-5b38de02-1a2b3c4d (kuncy7's commit, then a hash of
+      # patches/nss and the diffconfigs). Titles add the date.
+      # Pushes and manual runs rebuild and replace a prerelease, since config
+      # may differ. A release promoted after testing (promote.yml) is never
+      # replaced: bump the tree or OpenWrt to publish a new version.
       - name: Check for existing release
         id: check
         working-directory: openwrt
         run: |
-          version=$(./scripts/getver.sh)
+          base=$(git rev-parse --short=8 refs/build/upstream)
+          if [ "$VARIANT" = nss ]; then
+            inputs=$(cat ../patches/nss/*.patch ../diffconfig ../diffconfig.nss | sha256sum | cut -c1-8)
+            version=nss-$base-$inputs
+            title="NSS offload (kuncy7 $base) · $(date -u +%F)"
+          else
+            version=upstream-$(./scripts/getver.sh)
+            title="OpenWrt $OPENWRT_REF $(./scripts/getver.sh | cut -d+ -f1 | cut -d- -f1) · $(date -u +%F)"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if gh release view "$version" >/dev/null 2>&1; then
-            if [ "${{ github.event_name }}" = schedule ]; then
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+          if pre=$(gh release view "$version" --json isPrerelease --jq .isPrerelease 2>/dev/null); then
+            if [ "$pre" = false ]; then
+              echo "::notice::$version is a tested release; not rebuilding it."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            elif [ "${{ github.event_name }}" = schedule ]; then
               echo "Release $version already exists; nothing new to build."
               echo "skip=true" >> "$GITHUB_OUTPUT"
             else
@@ -78,8 +109,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: openwrt/dl
-          key: dl-${{ github.run_id }}
-          restore-keys: dl-
+          key: dl-${{ matrix.variant }}-${{ github.run_id }}
+          restore-keys: dl-${{ matrix.variant }}-
 
       - name: Download sources
         if: steps.check.outputs.skip != 'true'
@@ -106,32 +137,115 @@ jobs:
           (cd release && sha256sum -- * > sha256sums)
 
           upstream=$(git -C openwrt rev-parse refs/build/upstream)
-          pr_head=$(git -C openwrt rev-parse "origin/pr-$PR_NUMBER")
           kernel=$(sed -n 's/^kernel - //p' release/*.manifest | head -1)
-          cat > notes.md <<EOF
+          if [ "$VARIANT" = nss ]; then
+            nss_feed=$(git -C openwrt/feeds/nss rev-parse HEAD)
+            cat > notes.md <<EOF
+          NSS offload build (kuncy7's tree, pinned).
+
+          - NSS tree: kuncy7/openwrt-nss-edma at [\`${upstream:0:10}\`](https://github.com/kuncy7/openwrt-nss-edma/commit/$upstream)
+          - NSS packages: kuncy7/nss-packages at [\`${nss_feed:0:10}\`](https://github.com/kuncy7/nss-packages/commit/$nss_feed)
+          - Device support: openwrt/openwrt#$PR_NUMBER, ported in [\`patches/nss\`](https://github.com/$GH_REPO/tree/$GITHUB_SHA/patches/nss)
+          - Kernel: $kernel
+          EOF
+          else
+            pr_head=$(git -C openwrt rev-parse "origin/pr-$PR_NUMBER")
+            cat > notes.md <<EOF
           - OpenWrt: [\`${upstream:0:10}\`](https://github.com/openwrt/openwrt/commit/$upstream)
           - Device support: openwrt/openwrt#$PR_NUMBER at [\`${pr_head:0:10}\`](https://github.com/openwrt/openwrt/commit/$pr_head)
           - Kernel: $kernel
           EOF
+          fi
           ls -lh release
 
       - name: Publish release
         if: steps.check.outputs.skip != 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
+          TITLE: ${{ steps.check.outputs.title }}
         run: |
           if [ "${{ steps.check.outputs.replace }}" = true ]; then
             gh release delete "$VERSION" --cleanup-tag --yes
           fi
           gh release create "$VERSION" release/* \
-            --title "$VERSION" --notes-file notes.md \
+            --title "$TITLE" --notes-file notes.md \
             --target "$GITHUB_SHA" --prerelease
 
+      # Each variant keeps its own KEEP_RELEASES newest prereleases. Tested
+      # (promoted) releases are never pruned.
       - name: Prune old releases
         if: steps.check.outputs.skip != 'true'
         run: |
-          gh release list --limit 200 --json tagName,createdAt \
-            --jq "sort_by(.createdAt) | reverse | .[$KEEP_RELEASES:][] | .tagName" |
+          gh release list --limit 200 --json tagName,createdAt,isPrerelease \
+            --jq "[.[] | select(.isPrerelease) | select(.tagName | startswith(\"$VARIANT-\"))] | sort_by(.createdAt) | reverse | .[$KEEP_RELEASES:][] | .tagName" |
           while read -r tag; do
             gh release delete "$tag" --cleanup-tag --yes
           done
+
+  # kuncy7's latest commit and feed heads with this repo's patches: shows
+  # whether a pin bump would apply and build. Not published; the images are
+  # kept as a workflow artifact for a week, for test-booting a bump.
+  canary:
+    if: ${{ github.event_name == 'schedule' || inputs.canary }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      TREE: openwrt
+      NSS_UNPINNED: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget
+
+      - name: Prepare kuncy7's latest tree
+        run: scripts/prepare.sh nss
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+
+      - name: Restore source downloads
+        uses: actions/cache@v6
+        with:
+          path: openwrt/dl
+          key: dl-canary-${{ github.run_id }}
+          restore-keys: |
+            dl-canary-
+            dl-nss-
+
+      - name: Download sources
+        working-directory: openwrt
+        run: make download -j8
+
+      - name: Build
+        working-directory: openwrt
+        run: make -j"$(nproc)" || make -j1 V=s
+
+      - name: Summary
+        if: always()
+        run: |
+          tree=$(git -C openwrt rev-parse refs/build/upstream 2>/dev/null || echo unknown)
+          nss=$(git -C openwrt/feeds/nss rev-parse HEAD 2>/dev/null || echo unknown)
+          pinned=$(sed -n 's/^: "${KUNCY7_REF:=\(.*\)}"$/\1/p' scripts/prepare.sh)
+          {
+            echo "### NSS canary: ${{ job.status }}"
+            echo "- kuncy7 tree: \`$tree\` (pinned: \`$pinned\`, $(git -C openwrt rev-list --count "$pinned..$tree" 2>/dev/null || echo ?) commits newer)"
+            echo "- nss-packages feed: \`$nss\`"
+            echo "- To bump: set KUNCY7_REF and NSS_FEEDS in scripts/prepare.sh to these commits after a test boot."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep images for test boots
+        uses: actions/upload-artifact@v4
+        with:
+          name: nss-canary-${{ github.run_id }}
+          path: |
+            openwrt/bin/targets/qualcommax/ipq50xx/*dvw-632x*
+            openwrt/bin/targets/qualcommax/ipq50xx/*.manifest
+          retention-days: 7

@@ -1,0 +1,53 @@
+From 43bf6df83d26692ef010f00719e458f36ce15ba7 Mon Sep 17 00:00:00 2001
+From: Benson Zhou <benson@bensonzhou.com>
+Date: Wed, 16 Dec 2026 14:12:30 -0600
+Subject: [PATCH 3/6] qualcommax: ipq50xx: NSS for the Davolink DVW-632X
+
+The NSS core node (ipq5018-nss.dtsi) and an nss-dwmac defaults entry
+modeled on the MX6200: no switch, GMAC0 'lan' and GMAC1 'wan' both handed
+to the firmware.
+---
+ package/nss/nss-tools/files/nss-dwmac.defaults   | 14 ++++++++++++++
+ target/linux/qualcommax/dts/ipq5018-dvw-632x.dts |  1 +
+ 2 files changed, 15 insertions(+)
+
+diff --git a/package/nss/nss-tools/files/nss-dwmac.defaults b/package/nss/nss-tools/files/nss-dwmac.defaults
+index 4a49586..5cec76b 100644
+--- a/package/nss/nss-tools/files/nss-dwmac.defaults
++++ b/package/nss/nss-tools/files/nss-dwmac.defaults
+@@ -135,6 +135,20 @@ nss_dwmac_board_defaults() {
+ 		switch_args='cpu_port=255 ports=0x3c wake_phys=90000.mdio-1:01,90000.mdio-1:02,90000.mdio-1:03,90000.mdio-1:04'
+ 		vtu=''
+ 		;;
++	davolink,dvw-632x)
++		# UNTESTED. No switch, the MX6200's layout: GMAC0 is the IPQ5018
++		# GE PHY (netdev 'lan'), GMAC1 a QCA8081 at 2500base-x (netdev
++		# 'wan', the WAX630E's lan1 PHY). Both to the firmware; br-lan
++		# sits on 'lan'.
++		fw_mask='0x3'
++		trunk='lan'
++		trunk_if='0'
++		extra_ports='1:wan'
++		wan_on_trunk=0
++		fabric='none'
++		switch_args=''
++		vtu=''
++		;;
+ 	linksys,mx6200)
+ 		# Confirmed on LS3434's board 2026-09-10. No switch: GMAC0 is the
+ 		# LAN PHY (netdev 'lan'), GMAC1 a GPY115C on SGMII (netdev 'wan').
+diff --git a/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts b/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
+index e2dd003..06a0ae3 100644
+--- a/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
++++ b/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
+@@ -7,6 +7,7 @@
+ 
+ #include "ipq5018.dtsi"
+ #include "ipq5018-ess.dtsi"
++#include "ipq5018-nss.dtsi"
+ #include "ipq5018-qcn6122.dtsi"
+ 
+ #include <dt-bindings/gpio/gpio.h>
+-- 
+2.56.1
+

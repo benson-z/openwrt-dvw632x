@@ -1,0 +1,35 @@
+From b2376f498ff480b0d86c4e143b48e3c1e3a27557 Mon Sep 17 00:00:00 2001
+From: Benson Zhou <benson@bensonzhou.com>
+Date: Wed, 16 Dec 2026 13:53:07 -0600
+Subject: [PATCH 6/6] nss-tools: keep qca-nss-drv's init off when the topology
+ is preset
+
+99-nss-topology exits early when nss.general.topology is already set, for
+example kept across sysupgrade or written by a site preset, and so never
+reaches the line that disables qca-nss-drv's init. A new image enables that
+init again on installation, so it ran at boot (IRQ affinity for a quad-core
+ipq807x, before the plane is armed). Disable it before the early exit too.
+---
+ package/nss/nss-tools/files/nss-dwmac.defaults | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/package/nss/nss-tools/files/nss-dwmac.defaults b/package/nss/nss-tools/files/nss-dwmac.defaults
+index b776fa9..569254e 100644
+--- a/package/nss/nss-tools/files/nss-dwmac.defaults
++++ b/package/nss/nss-tools/files/nss-dwmac.defaults
+@@ -336,6 +336,12 @@ nss_dwmac_board_defaults() {
+ 	esac
+ }
+ 
++# qca-nss-drv's own init (see below) must stay off on every boot of a new
++# image, including one that keeps a preset topology across sysupgrade:
++# package installation enables it again, and the early exit right after
++# this would otherwise skip the disable further down.
++[ -x /etc/init.d/qca-nss-drv ] && /etc/init.d/qca-nss-drv disable
++
+ [ -n "$(uci -q get nss.general.topology)" ] && exit 0
+ 
+ # C-3PO: a board whose switch is driven by qca8k, rtl8365mb or an8855 gets the dsa
+-- 
+2.56.1
+

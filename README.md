@@ -7,12 +7,12 @@ Weekly OpenWrt builds with device support for the Davolink DVW-632X "Kevin" Mini
 **Extras**
 
 - LuCI with HTTPS (`luci`, `luci-ssl`)
-- Band steering: `usteer`, `luci-app-usteer`
-- `wpad-mbedtls` instead of `wpad-basic-mbedtls`, for the 802.11k/v that
-  `usteer` needs
+- `wpad-mbedtls` instead of `wpad-basic-mbedtls`, for 802.11k/v
 - Debugging: `ip-full`, `iperf3`, `tcpdump-mini`, `ethtool`
 
-No router config is baked in. A fresh flash comes up as stock OpenWrt at 192.168.1.1
+**NSS builds** (releases tagged `nss-…`; tested releases are promoted from prerelease)
+
+The same image built on kuncy7's [IPQ5018 NSS offload tree](https://github.com/kuncy7/openwrt-nss-edma), with the device patches in `patches/nss` and the tree and feeds pinned in `scripts/prepare.sh`. Routing, NAT and Wi-Fi run on the SoC's network core instead of the CPU (941 Mbit/s routed at under 10 % CPU on one unit). Includes NSS firmware 12.5 (Qualcomm binary) and NSS SQM, off by default. 
 
 ## Flashing
 

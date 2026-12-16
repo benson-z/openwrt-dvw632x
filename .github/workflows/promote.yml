@@ -1,0 +1,43 @@
+name: Promote tested release
+
+# Run after test-booting a release on the router: it stops being a
+# prerelease, becomes the latest release, and is never replaced or pruned
+# by the build workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to promote (e.g. nss-r38411+6-0e8abde4bf)
+        required: true
+      note:
+        description: What was tested (added to the release notes)
+        default: Test-booted on a DVW-632X
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Promote
+        env:
+          TAG: ${{ inputs.tag }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          pre=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease) || {
+            echo "::error::no release $TAG"; exit 1; }
+          if [ "$pre" != true ]; then
+            echo "::notice::$TAG is already a tested release"; exit 0
+          fi
+          title=$(gh release view "$TAG" --json name --jq .name)
+          gh release view "$TAG" --json body --jq .body > notes.md
+          printf '\n**Tested** (%s): %s\n' "$(date -u +%F)" "$NOTE" >> notes.md
+          gh release edit "$TAG" --prerelease=false --latest \
+            --title "$title · tested" --notes-file notes.md
+          echo "Promoted $TAG"

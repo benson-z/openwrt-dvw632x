@@ -1,0 +1,115 @@
+From c340eeaa3993e2f3ea47c3d56f6c37714d9d5d8d Mon Sep 17 00:00:00 2001
+From: Benson Zhou <benson@bensonzhou.com>
+Date: Sat, 12 Dec 2026 20:08:46 -0600
+Subject: [PATCH 4/6] qualcommax: ipq50xx: DVW-632X: use this tree's Q6
+ remoteproc model
+
+PR #26310 was written for main's multi-PD remoteproc driver, whose
+per-PD q6_wcss_pd1..3 nodes this tree doesn't have, so the DTB failed to
+build. Point all three radios at q6v5_wcss, give the two QCN6122s their
+user-PD regions and memory mode 2, as on the Linksys MX6200 (also
+IPQ5018 + 5 GHz and 6 GHz QCN6122). Calibration and MACs stay on nvmem.
+---
+ .../linux/qualcommax/dts/ipq5018-dvw-632x.dts | 59 ++++++++++++++-----
+ 1 file changed, 43 insertions(+), 16 deletions(-)
+
+diff --git a/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts b/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
+index 06a0ae3..71dbb41 100644
+--- a/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
++++ b/target/linux/qualcommax/dts/ipq5018-dvw-632x.dts
+@@ -93,6 +93,29 @@
+ 			gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>;
+ 		};
+ 	};
++
++	/* Q6 user PD regions for the two QCN6122s, as on the Linksys MX6200 */
++	reserved-memory {
++		q6_region_qcn6122_1: q6-region-qcn6122-1@4d200000 {
++			reg = <0x0 0x4d200000 0x0 0xd00000>;
++			no-map;
++		};
++
++		m3_dump_qcn6122_1: m3-dump-qcn6122-1@4df00000 {
++			reg = <0x0 0x4df00000 0x0 0x100000>;
++			no-map;
++		};
++
++		q6_region_qcn6122_2: q6-region-qcn6122-2@4e600000 {
++			reg = <0x0 0x4e600000 0x0 0xd00000>;
++			no-map;
++		};
++
++		m3_dump_qcn6122_2: m3-dump-qcn6122-2@4f300000 {
++			reg = <0x0 0x4f300000 0x0 0x100000>;
++			no-map;
++		};
++	};
+ };
+ 
+ &uniphy0 {
+@@ -296,17 +319,20 @@
+ 	};
+ };
+ 
+-&q6_region {
+-	reg = <0x0 0x4b000000 0x0 0x4d00000>;
+-};
+-
++/*
++ * This tree runs the IPQ5018 Q6 as one qcom_q6v5_wcss_sec remoteproc
++ * (q6v5_wcss) rather than main's per-PD q6_wcss_pd* nodes, and its NSS
++ * Wi-Fi path wants memory mode 2 on the QCN6122s: the Linksys MX6200 (also
++ * IPQ5018 + 5 GHz and 6 GHz QCN6122) is the model. No boot-args, as on the
++ * MX6200 and on main for this board; if the QCN6122s don't start, the
++ * stock firmware passed <0x1 0x4 0x3 0xf 0x0 0x0 0x2 0x4 0x2 0x12 0x0 0x0>.
++ */
+ &wifi {
+ 	status = "okay";
+ 
+-	qcom,rproc = <&q6_wcss_pd1>;
++	qcom,rproc = <&q6v5_wcss>;
+ 	qcom,calibration-variant = "Davolink-DVW-632X";
+-	qcom,ath11k-fw-memory-mode = <1>;
+-	qcom,bdf-addr = <0x4c400000>;
++	qcom,ath11k-fw-memory-mode = <2>;
+ 
+ 	nvmem-cells = <&caldata_ipq5018>, <&macaddr_appsblenv_ethaddr 4>;
+ 	nvmem-cell-names = "calibration", "mac-address";
+@@ -315,11 +341,12 @@
+ &wifi1 {
+ 	status = "okay";
+ 
+-	qcom,rproc = <&q6_wcss_pd2>;
+-	qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
++	qcom,rproc = <&q6v5_wcss>;
+ 	qcom,calibration-variant = "Davolink-DVW-632X-5G";
+-	qcom,ath11k-fw-memory-mode = <1>;
+-	qcom,m3-dump-addr = <0x4df00000>;
++	qcom,ath11k-fw-memory-mode = <2>;
++
++	memory-region = <&q6_region_qcn6122_1>, <&q6_region_ipq5018>, <&m3_dump_qcn6122_1>;
++	memory-region-names = "q6-region", "m3-region", "m3-dump";
+ 
+ 	nvmem-cells = <&caldata_qcn6122_5g>, <&macaddr_appsblenv_ethaddr 3>;
+ 	nvmem-cell-names = "calibration", "mac-address";
+@@ -328,12 +355,12 @@
+ &wifi2 {
+ 	status = "okay";
+ 
+-	qcom,rproc = <&q6_wcss_pd3>;
+-	qcom,userpd-subsys-name = "q6v5_wcss_userpd3";
++	qcom,rproc = <&q6v5_wcss>;
+ 	qcom,calibration-variant = "Davolink-DVW-632X-6G";
+-	qcom,ath11k-fw-memory-mode = <1>;
+-	qcom,bdf-addr = <0x4e500000>;
+-	qcom,m3-dump-addr = <0x4f200000>;
++	qcom,ath11k-fw-memory-mode = <2>;
++
++	memory-region = <&q6_region_qcn6122_2>, <&q6_region_ipq5018>, <&m3_dump_qcn6122_2>;
++	memory-region-names = "q6-region", "m3-region", "m3-dump";
+ 
+ 	nvmem-cells = <&caldata_qcn6122_6g>, <&macaddr_appsblenv_ethaddr 5>;
+ 	nvmem-cell-names = "calibration", "mac-address";
+-- 
+2.56.1
+
